@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentWaves - plan parallel work for AI coding agents</title>
+<meta name="description" content="List the tasks for a feature with their dependencies and the files each touches. AgentWaves groups them into waves that can run in parallel without colliding.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AgentWaves</h1>
+  <p class="sub">Running several coding agents at once only works if they do not edit the same files or start before their dependencies land. Paste a task list and AgentWaves orders it into waves: every task in a wave is independent and touches different files, so agents can run side by side and you can review each wave before the next starts. It also flags cycles, unknown dependencies and file hot spots. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Plan the waves</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">A planning aid. Review each agent&#x27;s output before merging the wave.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+function plan(tasks) {
+  var byId = {}, problems = [];
+  tasks.forEach(function (t) { byId[t.id] = t; t.files = t.files || []; t.deps = t.deps || []; });
+  tasks.forEach(function (t) { t.deps.forEach(function (d) { if (!byId[d]) problems.push('"' + t.id + '" depends on "' + d + '", which does not exist.'); }); });
+  var state = {}, order = [], cyc = false;
+  function visit(id, path) {
+    if (state[id] === 2) return;
+    if (state[id] === 1) { cyc = true; problems.push('Dependency cycle: ' + path.concat(id).join(' -> ')); return; }
+    state[id] = 1;
+    (byId[id].deps || []).forEach(function (d) { if (byId[d]) visit(d, path.concat(id)); });
+    state[id] = 2; order.push(id);
+  }
+  tasks.forEach(function (t) { visit(t.id, []); });
+  if (cyc) return { waves: [], problems: problems, hot: [], speedup: 1 };
+  var waveOf = {}, waves = [];
+  order.forEach(function (id) {
+    var t = byId[id], w = 0;
+    t.deps.forEach(function (d) { if (byId[d]) w = Math.max(w, waveOf[d] + 1); });
+    for (;; w++) {
+      var wave = waves[w] || (waves[w] = []);
+      var clash = wave.some(function (o) { return o.files.some(function (f) { return t.files.indexOf(f) > -1; }); });
+      if (!clash) { wave.push(t); waveOf[id] = w; break; }
+    }
+  });
+  var count = {}; tasks.forEach(function (t) { t.files.forEach(function (f) { count[f] = (count[f] || 0) + 1; }); });
+  var hot = Object.keys(count).filter(function (f) { return count[f] > 1; }).sort(function (a, b) { return count[b] - count[a]; }).map(function (f) { return { file: f, tasks: count[f] }; });
+  return { waves: waves.map(function (w) { return w.map(function (t) { return t.id; }); }), problems: problems, hot: hot, speedup: tasks.length / waves.length };
+}
+function run(inputs) {
+  var tasks; try { tasks = JSON.parse(inputs[0]); } catch (e) { return { error: 'Tasks must be valid JSON: ' + e.message }; }
+  if (!Array.isArray(tasks) || !tasks.length) return { error: 'Expected a non-empty JSON array of tasks.' };
+  var p = plan(tasks), title = {}; tasks.forEach(function (t) { title[t.id] = t.title || ''; });
+  if (!p.waves.length) return { items: p.problems.map(function (x) { return { sev: 'high', title: 'Cannot plan', text: x }; }) };
+  var items = p.waves.map(function (w, i) { return { sev: 'ok', title: 'Wave ' + (i + 1) + ': ' + w.length + ' agent' + (w.length > 1 ? 's' : '') + ' in parallel', text: w.map(function (id) { return id + (title[id] ? ' - ' + title[id] : ''); }).join('\n') }; });
+  p.problems.forEach(function (x) { items.push({ sev: 'medium', title: 'Check this', text: x }); });
+  p.hot.forEach(function (h) { items.push({ sev: 'low', title: 'File hot spot: ' + h.file, text: h.tasks + ' tasks touch it, so they run in different waves.' }); });
+  return { stats: [['tasks', tasks.length], ['waves', p.waves.length], ['parallel speedup', p.speedup.toFixed(1) + 'x'], ['hot files', p.hot.length]], items: items };
+}
+var SAMPLE_INPUTS = [JSON.stringify([
+  { id: 'schema', title: 'Add orders table and migration', files: ['db/schema.sql'] },
+  { id: 'api', title: 'Orders REST endpoints', files: ['api/orders.ts'], deps: ['schema'] },
+  { id: 'ui-list', title: 'Orders list screen', files: ['ui/OrdersList.tsx'], deps: ['api'] },
+  { id: 'ui-detail', title: 'Order detail screen', files: ['ui/OrderDetail.tsx', 'ui/router.ts'], deps: ['api'] },
+  { id: 'ui-nav', title: 'Add Orders to the nav', files: ['ui/router.ts'], deps: ['api'] },
+  { id: 'tests', title: 'End-to-end tests', files: ['e2e/orders.spec.ts'], deps: ['ui-list', 'ui-detail'] },
+  { id: 'docs', title: 'Update README', files: ['README.md'] }
+], null, 1)];
+
+// CORE END
+
+var LABELS = ["Tasks (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
